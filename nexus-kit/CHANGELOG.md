@@ -3,6 +3,17 @@
 All notable changes to nexus-kit. Versioning: [semver](https://semver.org/) —
 in 0.x, breaking changes bump the minor version.
 
+## [0.5.7] — 2026-11-02
+
+- **`PeriodicService`** (`nexus_kit.impl`) — work repeated on a schedule, without its
+  classic failure. In a hand-written `while True` the first exception ends the loop: the
+  service looks alive and the work has silently stopped. A subclass writes one `tick()`
+  and an `interval`; a step that raises is logged and the next one runs on schedule.
+  Steps never overlap, `wake()` runs the next step now, and a step can return its own
+  pause (a rate limit, nothing to do until tomorrow); `interval` applies otherwise and
+  always after a failure. Defining `run()` is a `TypeError`; omitting `interval` or
+  `tick()` makes the class impossible to instantiate. Additive.
+
 ## [0.5.6] — 2026-11-02
 
 - **Typed.** The package ships `py.typed`; before, type checkers treated the whole

@@ -22,11 +22,10 @@ class BackgroundService(ServiceInterface):
     Subclass and write the work, not the lifecycle:
 
         @singleton
-        class Poller(BackgroundService):
-            async def run(self) -> None:            # the main loop, started by start()
+        class Consumer(BackgroundService):
+            async def run(self) -> None:            # the main work, started by start()
                 while True:
-                    await self.poll_once()
-                    await asyncio.sleep(60)
+                    await self.handle(await self._queue.get())
 
         @singleton
         class Jobs(BackgroundService):              # no run(): tasks on demand
@@ -48,7 +47,9 @@ class BackgroundService(ServiceInterface):
       `on_stop()` still runs.
     - A task that dies with an exception is logged with its traceback on the
       "nexus.services" logger; the service and its other tasks keep running.
-      A task that simply returns is done — `run()` may be a one-shot.
+      A task that simply returns is done — `run()` may be a one-shot. A `run()` that
+      died stays dead: for work repeated on a schedule use `PeriodicService`, which
+      survives a failed step.
 
     The work shares the event loop with everything else (an HTTP server
     included): it must `await`. CPU-heavy or blocking calls go through

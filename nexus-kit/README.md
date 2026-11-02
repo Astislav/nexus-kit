@@ -401,8 +401,8 @@ app's business (uvicorn's own handlers, Qt's `aboutToQuit`, or your own).
 
 ### Background work
 
-A service whose work goes on after `start()` — a polling loop, a periodic refresh,
-a job launched from an HTTP handler — subclasses `BackgroundService`. You write
+A service whose work goes on after `start()` — a queue consumer, a job launched
+from an HTTP handler — subclasses `BackgroundService`. You write
 the work; the class owns `start()` and `stop()`, so the task bookkeeping every
 hand-written version gets subtly wrong is not yours to write:
 
@@ -410,11 +410,10 @@ hand-written version gets subtly wrong is not yours to write:
 from nexus_kit.impl import BackgroundService
 
 @singleton
-class Poller(BackgroundService):
+class Consumer(BackgroundService):
     async def run(self) -> None:              # started by start(), cancelled by stop()
         while True:
-            await self.poll_once()
-            await asyncio.sleep(60)
+            await self.handle(await self._queue.get())
 
 @singleton
 class Jobs(BackgroundService):                # no run(): tasks on demand
@@ -433,6 +432,39 @@ class Jobs(BackgroundService):                # no run(): tasks on demand
 
 It shares the event loop with everything else: blocking or CPU-heavy calls go
 through `await asyncio.to_thread(...)`, or your HTTP endpoints wait for them.
+
+### Repeated work
+
+Work repeated on a schedule has one classic failure: one exception ends the loop, the
+service still looks alive, and the data quietly stops updating. `PeriodicService` removes
+it. You write one step and the pause; the loop, and surviving a failed step, are not yours:
+
+```python
+from nexus_kit.impl import PeriodicService
+
+@singleton
+class Poller(PeriodicService):
+    @inject
+    def __init__(self, env: Environment, source: SourceInterface) -> None:
+        self._env = env
+        self._source = source
+
+    @property
+    def interval(self) -> float:              # the default pause
+        return self._env.POLL_SECONDS
+
+    async def tick(self) -> None:             # one step: no loop, no try/except
+        await self._source.fetch()
+```
+
+- A step that raises is logged with its traceback; the next one runs on schedule.
+- Steps never overlap: the pause counts from the end of the previous step.
+- A step that knows better returns its own pause in seconds, say a longer one after a rate
+  limit. After a failed step the pause is always `interval`.
+- `wake()` runs the next step now, for a "refresh" button. A wake during a step is not lost.
+- Defining `run()` is a `TypeError`; leaving out `interval` or `tick()` makes the class
+  impossible to instantiate.
+- Tests call `await service.tick()` directly: no timers, no started service.
 
 ## Add a service
 
@@ -502,6 +534,7 @@ is a one-line change in `DI_CONFIG` — nothing else moves.
 | `ContainerInjector` | `nexus_kit.impl` | `ContainerInterface` impl via [injector](https://injector.readthedocs.io/) |
 | `ServiceRunner` | `nexus_kit.impl` | Ordered start / guaranteed reverse-order stop (`with` / `async with`) |
 | `BackgroundService` | `nexus_kit.impl` | Async service base: `run()` loop and `spawn()`ed tasks, owned and stopped correctly |
+| `PeriodicService` | `nexus_kit.impl` | `BackgroundService` repeating one `tick()` on an `interval`; a failed step does not end the loop |
 | `NamedLogger` | `nexus_kit.logging` | Base for typed, DI-injectable logger channels |
 | `StdoutHandler` | `nexus_kit.logging` | Shared console handler — *where* logs go |
 | `LogFormatter` | `nexus_kit.logging` | Default log line format — *how* logs look; subclass to customize |

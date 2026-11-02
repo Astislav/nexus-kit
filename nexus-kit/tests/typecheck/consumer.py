@@ -8,7 +8,7 @@ import asyncio
 from typing import Any
 
 from nexus_kit import Root
-from nexus_kit.impl import BackgroundService, ContainerInjector, ServiceRunner
+from nexus_kit.impl import BackgroundService, ContainerInjector, PeriodicService, ServiceRunner
 from nexus_kit.interfaces import EnvironmentInterface, ServiceInterface
 
 
@@ -38,6 +38,26 @@ class AsyncService(ServiceInterface):  # ...or async
 class Jobs(BackgroundService):
     def launch(self) -> asyncio.Task[Any]:
         return self.spawn(asyncio.sleep(1), name="job")
+
+
+class Poller(PeriodicService):
+    def __init__(self, environment: Environment) -> None:
+        self._environment = environment
+
+    @property
+    def interval(self) -> float:
+        return self._environment.PORT
+
+    async def tick(self) -> None: ...
+
+
+class Pacing(PeriodicService):  # a step may answer with its own pause
+    @property
+    def interval(self) -> float:
+        return 60
+
+    async def tick(self) -> float:
+        return 5
 
 
 async def serve(environment: Environment) -> None:

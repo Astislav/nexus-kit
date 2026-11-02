@@ -13,6 +13,7 @@ nexus-kit is a minimal Python application framework. It provides:
 - `ContainerInjector` — a concrete DI container implementation (thin wrapper over the `injector` library)
 - `ServiceInterface` / `ServiceRunner` — lifecycle: ordered start, guaranteed reverse-order stop of long-lived services (sync and async)
 - `BackgroundService` — base class for async services whose work runs in background tasks (loops, on-demand jobs); owns start/stop
+- `PeriodicService` — a `BackgroundService` that repeats one step on an interval and survives its failures
 - `Root` — a path utility that works in dev and PyInstaller-bundled environments
   (and in tests: under any pytest run — CLI or IDE runner — and under
   `python -m unittest`, the anchor is the project directory holding `pyproject.toml`)
@@ -47,6 +48,7 @@ nexus_kit/
 ├── impl/                # concrete implementations — import explicitly
 │   ├── background_service.py
 │   ├── container_injector.py
+│   ├── periodic_service.py
 │   └── service_runner.py
 ├── logging/             # DI-injectable logging base
 │   ├── named_logger.py  # NamedLogger
@@ -208,23 +210,22 @@ by uvicorn, Qt `aboutToQuit`, or your own code.
 
 ### Background work: `BackgroundService`
 
-Any service whose work goes on after `start()` returns — a polling loop, a periodic
-refresh, a job launched from an HTTP handler — subclasses `BackgroundService`
+Any service whose work goes on after `start()` returns — a queue consumer, a job
+launched from an HTTP handler — subclasses `BackgroundService`
 (`from nexus_kit.impl import BackgroundService`) and lists it in `SERVICES` like
 any other. Write the work, never the lifecycle:
 
 ```python
 @singleton
-class Poller(BackgroundService):
+class Consumer(BackgroundService):
     @inject
     def __init__(self, source: SourceInterface) -> None:
         self._source = source               # super().__init__() is not required
 
     async def on_start(self) -> None: ...   # optional setup, before run()
-    async def run(self) -> None:            # optional main loop, started by start()
+    async def run(self) -> None:            # optional main work, started by start()
         while True:
-            await self.poll_once()
-            await asyncio.sleep(60)
+            await self.handle(await self._source.next())
     async def on_stop(self) -> None: ...    # optional teardown, after every task stopped
 
 @singleton
@@ -252,6 +253,39 @@ class Jobs(BackgroundService):              # no run(): work on demand
 - Subclass fields are free to use any name (`_state`, `_tasks`, `_task`): the base
   class keeps its internals name-mangled and cannot be shadowed.
 
+### Repeated work: `PeriodicService`
+
+Work repeated on a schedule — polling, syncing, a periodic refresh — subclasses
+`PeriodicService`, never `BackgroundService` with a hand-written `while True`. In `run()`
+the first exception ends the loop for good: the service looks alive and the work has
+silently stopped. Here a failed step is logged and the next one runs on schedule.
+
+```python
+@singleton
+class Poller(PeriodicService):
+    @inject
+    def __init__(self, env: Environment, source: SourceInterface) -> None:
+        self._env = env
+        self._source = source
+
+    @property
+    def interval(self) -> float:            # required; the default pause
+        return self._env.POLL_SECONDS
+
+    async def tick(self) -> None:           # required; one step, no loop, no try/except
+        await self._source.fetch()
+```
+
+- Do NOT define `run()` — a `TypeError` at class creation. Omitting `interval` or `tick()`
+  makes the class impossible to instantiate.
+- Steps never overlap: the pause counts from the end of the previous step.
+- `interval` is a property, not a number: read it from config. It is the pause by default
+  and always after a failed step.
+- A step that knows better returns its own pause in seconds from `tick()` (a longer one after
+  a rate limit). Do NOT keep the next pause in a field for `interval` to read.
+- `service.wake()` runs the next step now (a "refresh" button). Call it from the event loop.
+- Test a step with `await service.tick()`: no timers, no started service.
+
 ## Bridging into host frameworks (the satellite pattern)
 
 The typed lookup `ContainerInterface.get(cls: type[T]) -> T` is the core's
@@ -270,8 +304,8 @@ request/short-lived ones stay native to the host.
 
 - No signal handling — `ServiceRunner` never grabs SIGINT/SIGTERM; wire the exit
   trigger yourself (uvicorn's handlers, Qt `aboutToQuit`, own handler).
-- No scheduling (cron-like timetables) and no job queue — `BackgroundService` runs
-  loops and on-demand tasks inside the process, nothing more.
+- No scheduling by the clock (cron-like timetables) and no job queue —
+  `BackgroundService` and `PeriodicService` work inside the process, nothing more.
 - No repository / persistence / DB layer.
 - No testing helpers or fixtures.
 - No HTTP/server/routing, retries, or middleware.
