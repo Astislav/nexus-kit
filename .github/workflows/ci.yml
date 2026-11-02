@@ -13,6 +13,15 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv sync --all-packages
       - run: uv run ruff check .
+      - run: uv run pyright
+      - name: A fresh scaffold passes pyright strict
+        # New apps must not start out red; this also pins the public API from the
+        # consumer's side, the way a real app imports it.
+        run: |
+          uv run nexus-kit new typed-probe
+          cd typed-probe
+          echo '{ "include": ["main.py", "app"], "strict": ["main.py", "app"], "venvPath": "..", "venv": ".venv" }' > pyrightconfig.json
+          uv run --project .. pyright -p pyrightconfig.json
 
   test:
     strategy:

@@ -54,6 +54,11 @@ Contract:
   `handle_signals = False` only if the application owns signals itself.
 - `port = 0` binds an ephemeral port; read it via `service.bound_port`.
 - `root_path` (default `""`) — see "Behind a reverse proxy at a sub-path".
+- `access_log = False`, `server_header = False` by default. uvicorn's access log writes every
+  URL with its query string, tokens and sign-in codes included. Set `access_log = True` on the
+  subclass only deliberately. Both are applied in `start()` after `uvicorn_config`, so an
+  override that builds its own Config cannot lose them; a handler the app puts on the
+  `uvicorn.access` channel gets nothing until `access_log = True`.
 - Override `uvicorn_config(app)` for TLS/proxy-headers or to wrap the app
   in ASGI middleware (e.g. `socketio.ASGIApp`) — plain uvicorn API.
 

@@ -20,7 +20,7 @@ if __name__ == "__main__":
     if sys.stderr is not None:  # windowed builds (console=False) have no stderr
         faulthandler.enable(all_threads=True)
 
-    env = Environment(Root.external(".env"))
+    env = Environment.load(Root.external(".env"))
     container = ContainerInjector(DI_CONFIG)
     container.set(Environment, env)
     Application(env, container).run()
@@ -103,8 +103,6 @@ DI_CONFIG = {
 }
 """,
     "app/config/environment.py": """\
-from pathlib import Path
-
 from injector import singleton
 
 from nexus_kit.interfaces import EnvironmentInterface
@@ -116,9 +114,6 @@ class Environment(EnvironmentInterface):
     APP_NAME: str = "{{APP_NAME}}"
     TICK_SECONDS: float = 0.7
     RUN_SECONDS: float = 3.0
-
-    def __init__(self, env_path: Path) -> None:
-        super().__init__(_env_file=env_path)
 """,
     "app/services/__init__.py": "",
     "app/services/ticker.py": """\

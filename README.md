@@ -17,7 +17,7 @@ deploy story that fits in a single artifact.
 # deploy = "works on my machine" and a README nobody follows
 
 # ---- your fifth app, on nexus-kit -------------------------------
-env = Environment(Root.external(".env"))   # typed config, .env-aware
+env = Environment.load(Root.external(".env"))   # typed config, .env-aware
 container = ContainerInjector(DI_CONFIG)   # DI: one dict, no magic
 container.set(Environment, env)
 Application(env, container).run()          # services start in order,
@@ -200,6 +200,7 @@ Satellites are extracted from real apps as they migrate — next up:
 uv sync --all-packages   # one shared venv for every package in the workspace
 uv run pytest            # run every package's tests
 uv run ruff check .
+uv run pyright           # strict on the shipped code; py.typed makes that a promise
 ```
 
 Releases are tag-driven: `v1.2.3` publishes `nexus-kit`;

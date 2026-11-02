@@ -57,6 +57,11 @@ there and `ServiceRunner` rolls the other services back. `stop()` is a
 graceful uvicorn shutdown. `port = 0` binds an ephemeral port
 (`service.bound_port` tells which — handy in tests).
 
+Two defaults differ from bare uvicorn. The access log is off: uvicorn writes every URL with
+its query string, and tokens or sign-in codes in a URL would land in your logs. The `server`
+header is off: it only advertises the stack. Turn either on with `access_log = True` /
+`server_header = True` on your subclass. Both hold even if you override `uvicorn_config`.
+
 ## Behind a reverse proxy at a sub-path
 
 Published as `https://host/apps/x/` with the proxy stripping the prefix

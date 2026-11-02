@@ -28,6 +28,10 @@ Nexus does NOT contain domain logic, UI code, or data access. It is infrastructu
 package, **not** from Nexus — import them `from injector import inject, singleton`.
 Nexus never re-exports them.
 
+**Typed:** both packages ship `py.typed` and pass pyright in strict mode, so does the code
+`nexus-kit new` generates. Keep app code clean the same way: no `pyright: ignore` is
+needed to use the framework.
+
 **Dependencies:** `injector` and `pydantic-settings` are core dependencies of nexus —
 no extras, everything works out of the box.
 
@@ -38,9 +42,12 @@ nexus_kit/
 ├── interfaces/          # abstract contracts — always import from here first
 │   ├── application.py   # ApplicationInterface
 │   ├── container.py     # ContainerInterface
-│   └── environment.py   # EnvironmentInterface
+│   ├── environment.py   # EnvironmentInterface
+│   └── service.py       # ServiceInterface
 ├── impl/                # concrete implementations — import explicitly
-│   └── container_injector.py
+│   ├── background_service.py
+│   ├── container_injector.py
+│   └── service_runner.py
 ├── logging/             # DI-injectable logging base
 │   ├── named_logger.py  # NamedLogger
 │   ├── stdout_handler.py# StdoutHandler
@@ -62,7 +69,7 @@ from nexus_kit import Root
 Every nexus-based app follows this sequence in `main.py`:
 
 ```python
-env = Environment(Root.external(".env"))      # 1. load config
+env = Environment.load(Root.external(".env")) # 1. load config
 container = ContainerInjector(DI_CONFIG)      # 2. wire dependencies
 Application(env, container).run()             # 3. start app
 ```
@@ -89,27 +96,31 @@ class Application(ApplicationInterface):
 ## How to extend EnvironmentInterface
 
 ```python
-from pathlib import Path
 from injector import singleton
 from nexus_kit.interfaces import EnvironmentInterface
 
 @singleton
-class Environment(EnvironmentInterface):
+class Environment(EnvironmentInterface):   # fields only, no __init__
     DATABASE_URL: str
     DEBUG: bool = False
     MAX_WORKERS: int = 4
-
-    def __init__(self, env_path: Path) -> None:
-        super().__init__(_env_file=env_path)
 ```
 
 Pydantic BaseSettings rules apply: values come from environment variables and the `.env` file.
-Pass the `.env` path via `Root.external(".env")`.
 
-Under pytest `Root` resolves to the project directory, so `Root.external(".env")` is the
-developer's REAL `.env`. Tests that must not depend on it construct the Environment with
-`_env_file=None` and explicit values. Do not resolve app files via `Path(__file__)` to work
-around Root in tests — Root already gives the same paths in tests as in `python main.py`.
+Two ways in, one per purpose:
+
+- **`Environment.load(Root.external(".env"))`** — the app's startup path, in `main.py`. Reads
+  the file. A bad config exits the process with the keys to fix and never their values.
+- **`Environment(DATABASE_URL="...")`** — tests. Typed by the fields, reads no `.env`, and a
+  bad value raises a plain `ValidationError` pytest can assert on.
+
+Do NOT write `def __init__(self, path): super().__init__(_env_file=path)` in a subclass: type
+checkers reject it, and `load()` replaces it. Do NOT print or log a `ValidationError` input:
+the base config sets `hide_input_in_errors`, keep that if you override `model_config` values.
+
+Do not resolve app files via `Path(__file__)` to work around Root in tests — Root gives the
+same paths in tests as in `python main.py`.
 
 ## How to register services in DI
 
@@ -155,6 +166,19 @@ class MainLogger(NamedLogger):
 class JsonFormatter(LogFormatter):
     def format(self, record): ...   # rebind in DI_CONFIG: {LogFormatter: JsonFormatter}
 ```
+
+**In tests:** channels do not propagate to the root logger, so pytest's `caplog` sees nothing
+from them — and a test asserting a secret is NOT in the logs passes without checking anything.
+Attach `caplog.handler` to the logger taken from the container first:
+
+```python
+def test_secret_is_not_logged(caplog, container):
+    container.get(MainLogger).addHandler(caplog.handler)
+    ...
+    assert "secret" not in caplog.text
+```
+
+`logging.getLogger("app.main")` returns a different object: channels are not registered there.
 
 ## Lifecycle
 

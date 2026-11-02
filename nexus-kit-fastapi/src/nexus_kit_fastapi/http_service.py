@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import signal
 import socket
 import sys
@@ -119,6 +120,11 @@ class HttpService(ServiceInterface):
       prefix (`apps/x`, `/apps/x/`, `/`) fails start() with a ValueError —
       checked on the uvicorn Config, so an overridden `uvicorn_config` is
       covered too.
+    - `access_log = False` and `server_header = False` by default: uvicorn's
+      access log writes every URL with its query string, tokens and sign-in
+      codes included, and its `server` header advertises the stack. Both are
+      applied in start(), after `uvicorn_config`, so an override that builds
+      its own Config keeps them. Turn the log on deliberately.
     - Override `uvicorn_config(app)` for TLS/proxy headers, or to wrap the
       app in ASGI middleware (e.g. `socketio.ASGIApp`) before serving.
     """
@@ -128,6 +134,8 @@ class HttpService(ServiceInterface):
     root_path: str = ""
     log_level: str = "info"
     handle_signals: bool = True
+    access_log: bool = False
+    server_header: bool = False
 
     @inject
     def __init__(self, container: ContainerInterface) -> None:
@@ -136,7 +144,7 @@ class HttpService(ServiceInterface):
         # their own @inject __init__ and call super().__init__(container).
         self._container = container
         self._server: Optional[uvicorn.Server] = None
-        self._task: Optional[asyncio.Task] = None
+        self._task: Optional[asyncio.Task[None]] = None
         self._socket: Optional[socket.socket] = None
         self._bound_port: Optional[int] = None
         self._signal_originals: dict[int, object] = {}
@@ -157,30 +165,30 @@ class HttpService(ServiceInterface):
         attach_container(app, self._container)
         config = self.uvicorn_config(app)
         _check_root_path(config.root_path, type(self).__name__)
-        self._server = _QuietServer(config)
+        self._apply_privacy(config)
+        server = self._server = _QuietServer(config)
         # Bind the socket ourselves, synchronously: a busy port surfaces right
         # here as a plain OSError — NOT uvicorn's in-task sys.exit(3), which
         # would blow through the event loop past any rollback. uvicorn's
         # bind_socket() also sys.exit()s on failure, but synchronously we can
         # catch and translate it.
         try:
-            self._socket = config.bind_socket()
+            sock = self._socket = config.bind_socket()
         except SystemExit as exc:
             self._reset()
             raise OSError(f"{type(self).__name__}: failed to bind {self.host}:{self.port}") from exc
-        address = self._socket.getsockname()
+        address = sock.getsockname()
         self._bound_port = address[1] if isinstance(address, tuple) else None
         if self.handle_signals:
             self._install_signal_handlers()
-        self._task = asyncio.create_task(self._run_server(), name=f"{type(self).__name__}-serve")
+        task = self._task = asyncio.create_task(self._run_server(server, sock), name=f"{type(self).__name__}-serve")
         try:
-            while not self._server.started and not self._task.done():
+            while not server.started and not task.done():
                 await asyncio.sleep(0.01)
         except asyncio.CancelledError:
             # Cancelled mid-startup (e.g. a bounded rollback around a hung
             # lifespan): leave nothing behind — no serve task, no signal
             # handlers, no bound port.
-            task, sock = self._task, self._socket
             self._restore_signal_handlers()
             self._reset()
             task.cancel()
@@ -190,18 +198,26 @@ class HttpService(ServiceInterface):
             finally:
                 sock.close()
             raise
-        if self._task.done():
-            task, sock = self._task, self._socket
+        if task.done():
             self._restore_signal_handlers()
             self._reset()
-            if sock is not None:
-                sock.close()  # else the bound port lingers until GC and an in-process retry gets EADDRINUSE
+            sock.close()  # else the bound port lingers until GC and an in-process retry gets EADDRINUSE
             await task  # re-raises the startup failure as a normal exception
             raise RuntimeError(f"{type(self).__name__}: uvicorn exited during startup")
 
-    async def _run_server(self) -> None:
+    def _apply_privacy(self, config: uvicorn.Config) -> None:
+        """Applied to the final Config, not in the default `uvicorn_config`: apps override
+        that method for TLS or logging, and must not lose this by doing so."""
+        config.server_header = self.server_header
+        if not self.access_log:
+            # uvicorn decides per connection by whether this logger has handlers.
+            access = logging.getLogger("uvicorn.access")
+            access.handlers = []
+            access.propagate = False
+
+    async def _run_server(self, server: uvicorn.Server, sock: socket.socket) -> None:
         try:
-            await self._server.serve(sockets=[self._socket])
+            await server.serve(sockets=[sock])
         except SystemExit as exc:
             # uvicorn sys.exit()s inside the task on startup failures (e.g. a
             # failed FastAPI lifespan). SystemExit from a task blows straight

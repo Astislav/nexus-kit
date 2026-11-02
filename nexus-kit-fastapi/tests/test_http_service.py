@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import socket
 
 import httpx
@@ -405,3 +406,81 @@ def test_start_raises_on_busy_port_instead_of_failing_silently():
             blocker.close()
 
     asyncio.run(scenario())
+
+
+# ---- what the server tells the outside world ---------------------------------------------
+
+class _Records(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__()
+        self.lines: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.lines.append(record.getMessage())
+
+
+def _logging_service(records: _Records, **attributes) -> type[HttpService]:
+    """The shape real apps have: their own Config, uvicorn's access channel on their handler."""
+
+    @singleton
+    class Service(HttpService):
+        port = 0
+        log_level = "info"
+
+        def create_app(self) -> FastAPI:
+            app = FastAPI()
+
+            @app.get("/callback")
+            def callback(code: str = "") -> dict[str, str]:
+                return {}
+
+            return app
+
+        def uvicorn_config(self, app: FastAPI) -> uvicorn.Config:
+            access = logging.getLogger("uvicorn.access")
+            access.handlers = [records]
+            access.propagate = False
+            access.setLevel(logging.INFO)
+            return uvicorn.Config(app, host=self.host, port=self.port, log_config=None, log_level="info")
+
+    for name, value in attributes.items():
+        setattr(Service, name, value)
+    return Service
+
+
+async def _call(service: HttpService) -> httpx.Response:
+    await service.start()
+    try:
+        async with httpx.AsyncClient() as client:
+            return await client.get(f"http://127.0.0.1:{service.bound_port}/callback?code=one-time-code")
+    finally:
+        await service.stop()
+
+
+def test_by_default_urls_stay_out_of_the_log_even_with_an_overridden_config():
+    """Both things apps do in real life at once: overriding uvicorn_config and pointing
+    the access channel at their own handler. A query string may carry tokens and sign-in
+    codes; it must not reach a log unless someone asked for that log."""
+    records = _Records()
+    service = ContainerInjector({}).get(_logging_service(records))
+
+    response = asyncio.run(_call(service))
+
+    assert response.status_code == 200
+    assert records.lines == []
+
+
+def test_the_server_header_is_off_by_default():
+    service = ContainerInjector({}).get(_logging_service(_Records()))
+
+    assert "server" not in asyncio.run(_call(service)).headers
+
+
+def test_the_access_log_is_a_deliberate_switch():
+    records = _Records()
+    service = ContainerInjector({}).get(_logging_service(records, access_log=True, server_header=True))
+
+    response = asyncio.run(_call(service))
+
+    assert response.headers["server"] == "uvicorn"
+    assert any("/callback" in line for line in records.lines)

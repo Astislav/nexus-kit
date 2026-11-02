@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable
 
 
 class ServiceInterface(ABC):
@@ -13,7 +14,7 @@ class ServiceInterface(ABC):
     """
 
     @abstractmethod
-    def start(self) -> None: ...
+    def start(self) -> None | Awaitable[None]: ...
 
     @abstractmethod
-    def stop(self) -> None: ...
+    def stop(self) -> None | Awaitable[None]: ...

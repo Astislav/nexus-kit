@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.4.2] — 2026-11-02
+
+- **Typed.** The package ships `py.typed` and passes pyright strict.
+- **The access log is off by default, and so is the `server` header.** uvicorn's access
+  log writes every URL with its query string, so tokens and sign-in codes in a URL landed
+  in the logs. Set `access_log = True` / `server_header = True` on your subclass to get
+  them back. They are applied in `start()` after `uvicorn_config`, so apps that override
+  that method are covered too — **which means such an app stops seeing access lines**,
+  including on a handler it put on `uvicorn.access`, until it sets `access_log = True`.
+- Docs and docstrings use neutral example names.
+
 ## [0.4.1] — 2026-09-29
 
 - **A malformed `root_path` fails `start()`** with a `ValueError` that names the

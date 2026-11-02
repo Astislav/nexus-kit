@@ -34,8 +34,9 @@ class NamedLogger(logging.Logger):
                 self.addHandler(qt_handler)
     """
 
-    name: ClassVar[str]
-    level: ClassVar[int] = logging.INFO
+    # Deliberately class-level where Logger has them per instance: the channel IS the class.
+    name: ClassVar[str]  # pyright: ignore[reportIncompatibleVariableOverride]
+    level: ClassVar[int] = logging.INFO  # pyright: ignore[reportIncompatibleVariableOverride]
 
     @inject
     def __init__(self, handler: StdoutHandler):

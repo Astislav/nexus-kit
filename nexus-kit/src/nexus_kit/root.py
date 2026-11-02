@@ -10,10 +10,8 @@ class Root:
 
     @staticmethod
     def internal(*relative_parts: str) -> str:
-        if hasattr(sys, "_MEIPASS"):
-            base_dir = Path(sys._MEIPASS)
-        else:
-            base_dir = Root._dev_base()
+        bundle: str | None = getattr(sys, "_MEIPASS", None)
+        base_dir = Path(bundle) if bundle is not None else Root._dev_base()
         return str(base_dir.joinpath(*relative_parts))
 
     @staticmethod

@@ -3,6 +3,25 @@
 All notable changes to nexus-kit. Versioning: [semver](https://semver.org/) —
 in 0.x, breaking changes bump the minor version.
 
+## [0.5.6] — 2026-11-02
+
+- **Typed.** The package ships `py.typed`; before, type checkers treated the whole
+  framework as unknown and strict projects got an error on every import. The shipped
+  code and everything `nexus-kit new` generates pass pyright strict, and CI keeps it so.
+- **`ServiceInterface.start/stop` may be async in the types too**, as they always were at
+  runtime: an `async def start` no longer conflicts with the base class.
+- **`Environment.load(path)`** — the startup path: reads the file with no `__init__` in
+  your subclass. `Environment(FIELD=value)` stays the way to build one in tests: typed by
+  the fields, reads no `.env`. The old `__init__` calling `_env_file` still works at
+  runtime; type checkers reject it, so delete it and call `load()`. A subclass that keeps
+  such an `__init__` cannot call `load()`.
+- **A bad config no longer leaks.** `load()` stops the process listing the keys to fix,
+  never the values. `hide_input_in_errors` is on in the base config, so a raw
+  `ValidationError` does not print a value either.
+- **Guide and README:** how to capture a `NamedLogger` in tests. Channels do not
+  propagate to the root logger, so a bare `caplog` stays empty and a "secret is not in
+  the logs" test passes without checking anything.
+
 ## [0.5.5] — 2026-09-30
 
 Two defects found by the first real app upgrading to 0.5.3 / 0.5.4.

@@ -2,11 +2,18 @@ import asyncio
 import inspect
 import logging
 from collections.abc import Coroutine
+from dataclasses import dataclass, field
 from typing import Any
 
 from nexus_kit.interfaces.service import ServiceInterface
 
 _log = logging.getLogger("nexus.services")
+
+
+@dataclass
+class _Bookkeeping:
+    running: bool = False
+    tasks: set[asyncio.Task[Any]] = field(default_factory=set[asyncio.Task[Any]])
 
 
 class BackgroundService(ServiceInterface):
@@ -71,39 +78,39 @@ class BackgroundService(ServiceInterface):
         """Teardown after every task is stopped. Sync or async; must tolerate a
         partially started service — it also runs after a failed start()."""
 
-    def spawn(self, work: Coroutine[Any, Any, Any], *, name: str | None = None) -> asyncio.Task:
+    def spawn(self, work: Coroutine[Any, Any, Any], *, name: str | None = None) -> asyncio.Task[Any]:
         """Run `work` as a task this service owns: stop() cancels and awaits it."""
-        if not self.__state()["running"]:
+        if not self.__state().running:
             work.close()  # never started: close it, or Python warns it was never awaited
             raise RuntimeError(f"{type(self).__name__}.spawn(): the service is not running")
         task = asyncio.create_task(work, name=name or f"{type(self).__name__}.task")
-        self.__state()["tasks"].add(task)
+        self.__state().tasks.add(task)
         task.add_done_callback(self.__forget)
         return task
 
     @property
     def running(self) -> bool:
-        return self.__state()["running"]
+        return self.__state().running
 
     # --- the lifecycle (final) ---
 
     async def start(self) -> None:
         state = self.__state()
-        if state["running"]:
+        if state.running:
             raise RuntimeError(f"{type(self).__name__} is already started — stop() it first")
-        state["running"] = True
+        state.running = True
         try:
             await _maybe_await(self.on_start())
         except BaseException:
-            state["running"] = False  # a failed start leaves a service that can start again
+            state.running = False  # a failed start leaves a service that can start again
             raise
         if type(self).run is not BackgroundService.run:
             self.spawn(self.run(), name=f"{type(self).__name__}.run")
 
     async def stop(self) -> None:
         state = self.__state()
-        state["running"] = False  # spawn() refuses from here on
-        tasks = list(state["tasks"])
+        state.running = False  # spawn() refuses from here on
+        tasks = list(state.tasks)
         for task in tasks:
             task.cancel()
         try:
@@ -121,17 +128,17 @@ class BackgroundService(ServiceInterface):
     # or `_forget` cannot shadow them. Subclasses are app code with their own
     # vocabulary; nothing here may sit in the single-underscore namespace.
 
-    def __state(self) -> dict[str, Any]:
+    def __state(self) -> _Bookkeeping:
         # Lazy, not in __init__: subclasses have their own @inject __init__ and
         # must not be able to break the lifecycle by skipping super().__init__().
-        state = self.__dict__.get("_BackgroundService__data")
-        if state is None:
-            state = {"running": False, "tasks": set()}
-            self.__dict__["_BackgroundService__data"] = state
-        return state
+        try:
+            return self.__data
+        except AttributeError:
+            self.__data = _Bookkeeping()
+            return self.__data
 
-    def __forget(self, task: asyncio.Task) -> None:
-        self.__state()["tasks"].discard(task)
+    def __forget(self, task: asyncio.Task[Any]) -> None:
+        self.__state().tasks.discard(task)
         if task.cancelled():
             return
         error = task.exception()

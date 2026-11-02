@@ -74,7 +74,7 @@ class ServiceRunner:
             self._log.info("started %s", cls.__name__)
         return self
 
-    def __exit__(self, *exc_info) -> None:
+    def __exit__(self, *exc_info: object) -> None:
         self.stop_all()
 
     def stop_all(self) -> None:
@@ -115,7 +115,7 @@ class ServiceRunner:
             self._log.info("started %s", cls.__name__)
         return self
 
-    async def __aexit__(self, *exc_info) -> None:
+    async def __aexit__(self, *exc_info: object) -> None:
         await self.stop_all_async()
 
     async def stop_all_async(self) -> None:

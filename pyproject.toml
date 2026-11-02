@@ -5,4 +5,13 @@ members = ["nexus-kit*"]
 # Pin the linter to one minor so CI (which resolves fresh — uv.lock is gitignored)
 # can't drift onto a newer ruff whose new default rules fail a green tree. Same
 # reproducibility reason we pin PyInstaller. Bump deliberately, not by surprise.
-dev = ["ruff>=0.15,<0.16"]
+dev = ["ruff>=0.15,<0.16", "pyright==1.1.414"]
+
+[tool.pyright]
+# Strict on the shipped code: py.typed promises consumers these types are complete,
+# and this is what keeps that promise. Pinned for the same reason as ruff.
+include = ["nexus-kit/src", "nexus-kit-fastapi/src", "nexus-kit/tests/typecheck"]
+strict = ["nexus-kit/src", "nexus-kit-fastapi/src", "nexus-kit/tests/typecheck"]
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"

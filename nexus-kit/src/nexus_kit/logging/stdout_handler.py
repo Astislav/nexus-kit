@@ -1,5 +1,6 @@
 import logging
 import sys
+from typing import TextIO
 
 from injector import inject, singleton
 
@@ -7,7 +8,7 @@ from nexus_kit.logging.log_formatter import LogFormatter
 
 
 @singleton
-class StdoutHandler(logging.StreamHandler):
+class StdoutHandler(logging.StreamHandler[TextIO]):
     """Writes log records to the console. Formatting is a separate concern —
     see LogFormatter."""
 
